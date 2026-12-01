@@ -350,6 +350,8 @@ header .spacer{margin-left:auto}
       <textarea id="impText" placeholder="복사한 기록이 있으면 여기에 붙여넣기" style="margin-top:8px"></textarea>
       <button class="btn" id="impGo">붙여넣은 기록 가져오기</button>
     </div>
+    <div class="soundrow"><button class="btn" id="syncBtn">☁️ 두 태블릿 자동 맞추기</button></div>
+    <div class="wakeinfo" id="syncInfo"></div>
     <div class="wakeinfo" id="moveInfo">도감·오늘 체크·설정이 함께 옮겨져요.</div>
   </div>
   <div class="btns">
@@ -359,6 +361,7 @@ header .spacer{margin-left:auto}
   </div>
 </div></div>
 
+<script src="/my-dashboard/nick-sync.js"></script>
 <script>
 (() => {
 'use strict';
@@ -441,7 +444,8 @@ function load(){
   return s;
 }
 let S = load();
-function save(){ try { localStorage.setItem(KEY, JSON.stringify(S)); } catch(e){} }
+let NS = null, syncing = false;
+function save(){ try { localStorage.setItem(KEY, JSON.stringify(S)); } catch(e){} if (NS && !syncing) NS.schedule(); }
 
 const $ = id => document.getElementById(id);
 const pad = n => String(n).padStart(2,'0');
@@ -957,6 +961,7 @@ function readPack(txt){
   } catch(e){ return null; }
 }
 function importPack(txt){
+  if (NS && NS.joined()){ moveMsg('bad', '자동 맞추기가 켜져 있어요. 먼저 끄고 가져와 주세요.'); return; }
   const d = readPack(txt);
   if (!d){ moveMsg('bad', '아침 루틴 기록이 아니에요. 파일이나 붙여넣은 글을 확인해 주세요.'); return; }
   if (!confirm(`옮겨올 기록: ${dexTotal(d)}\n지금 이 태블릿: ${dexTotal(S)}\n\n이 태블릿 기록을 옮겨온 기록으로 바꿀까요?`)){ moveMsg('', '가져오기를 취소했어요.'); return; }
@@ -1016,10 +1021,35 @@ $('resetToday').addEventListener('click', () => {
   $('setOv').classList.remove('show'); renderAll();
 });
 
+/* ── 두 태블릿 자동 맞추기 ── */
+// 소리·화면 꺼짐 방지는 태블릿마다 따로
+function syncView(){
+  const d = JSON.parse(JSON.stringify({settings:S.settings, day:S.day, dex:S.dex, history:S.history}));
+  delete d.settings.wake; delete d.settings.sound;
+  return d;
+}
+if (window.NickSync){
+  NS = NickSync.create({ name:'morning-routine', title:'아침 루틴', key:KEY, merge:NickSync.mergeRoutine, get:syncView,
+    busy: () => busy || $('setOv').classList.contains('show'),
+    summary: dexTotal,
+    apply: d => {
+      const keep = {wake:S.settings.wake, sound:S.settings.sound};
+      S = Object.assign({}, S, JSON.parse(JSON.stringify(d)));
+      Object.assign(S.settings, keep);
+      localStorage.setItem(KEY, JSON.stringify(S));
+      syncing = true; ensureDay(); syncing = false; renderAll();
+    },
+    onStatus: t => { $('syncInfo').textContent = t; }
+  });
+  $('syncInfo').textContent = NS.text();
+  $('syncBtn').addEventListener('click', () => { $('setOv').classList.remove('show'); NS.open(); });
+} else $('syncBtn').parentElement.hidden = true;
+
 /* ── 시작 ── */
 ensureDay();
 document.title = `${S.settings.name} 아침 루틴`;
 renderAll();
+if (NS) NS.sync();
 loadWeather();
 if (S.settings.wake) wakeOn();
 setInterval(() => {
