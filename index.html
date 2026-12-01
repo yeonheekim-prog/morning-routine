@@ -337,6 +337,21 @@ header .spacer{margin-left:auto}
     <label>매일 챙길 것</label>
     <input type="text" id="sDaily">
   </div>
+  <div class="row">
+    <label>📦 포켓몬 도장 옮기기 (다른 태블릿으로)</label>
+    <div class="soundrow">
+      <button class="btn" id="expBtn">내보내기</button>
+      <button class="btn" id="expCopy">글로 복사</button>
+      <button class="btn" id="impBtn">가져오기</button>
+    </div>
+    <input type="file" id="impFile" accept=".txt,.json,text/plain,application/json" hidden>
+    <div id="impBox" hidden>
+      <button class="btn" id="impPick">파일 고르기</button>
+      <textarea id="impText" placeholder="복사한 기록이 있으면 여기에 붙여넣기" style="margin-top:8px"></textarea>
+      <button class="btn" id="impGo">붙여넣은 기록 가져오기</button>
+    </div>
+    <div class="wakeinfo" id="moveInfo">도감·오늘 체크·설정이 함께 옮겨져요.</div>
+  </div>
   <div class="btns">
     <button class="btn pri" id="saveBtn">저장</button>
     <button class="btn" data-close="setOv">취소</button>
@@ -902,6 +917,68 @@ $('fsBtn').addEventListener('click', () => {
 if (matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches) lockLandscape();
 // 인터넷 주소로 열었을 때만 홈 화면 앱 준비 (파일로 열면 건너뜀)
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(()=>{});
+
+/* ── 기록 옮기기 ── */
+function moveMsg(cls, t){ const el = $('moveInfo'); el.className = 'wakeinfo ' + cls; el.textContent = t; }
+const dexTotal = x => { const v = Object.values(x.dex || {}); return `${v.length}종·도장 ${v.reduce((n,d) => n + (d.c||0) + (d.cs||0), 0)}개`; };
+const packText = () => JSON.stringify({v:1, app:'morning-routine', at:new Date().toISOString(), data:{[KEY]: JSON.stringify(S)}});
+async function exportFile(){
+  const txt = packText(), name = `아침루틴-기록-${todayStr(new Date()).replace(/-/g,'')}.txt`;
+  // 크롬은 .json 공유를 막아서 .txt로 보낸다
+  let file = null;
+  try { file = new File([txt], name, {type:'text/plain'}); } catch(e){}
+  if (file && navigator.canShare && navigator.canShare({files:[file]})){
+    try { await navigator.share({files:[file]}); moveMsg('ok', `보냈어요 (${dexTotal(S)}). 새 태블릿에서 이 파일로 가져오기 하세요.`); return; }
+    catch(e){ if (e && e.name === 'AbortError'){ moveMsg('', '내보내기를 취소했어요.'); return; } }
+  }
+  const u = URL.createObjectURL(new Blob([txt], {type:'text/plain'}));
+  const a = document.createElement('a'); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 10000);
+  moveMsg('ok', `Download 폴더에 저장했어요 (${dexTotal(S)}): ${name}`);
+}
+async function exportCopy(){
+  const txt = packText();
+  try { await navigator.clipboard.writeText(txt); moveMsg('ok', `복사했어요 (${dexTotal(S)}). 새 태블릿의 가져오기 칸에 붙여넣으세요.`); }
+  catch(e){ moveMsg('bad', '복사가 안 돼요. 내보내기를 써 주세요.'); }
+}
+// 기록이 맞는지 확인하고, 아니면 null
+function readPack(txt){
+  try{
+    const o = JSON.parse(String(txt).replace(/^﻿/, '').trim());
+    const d = JSON.parse(o.data[KEY]);
+    const obj = x => x && typeof x === 'object' && !Array.isArray(x);
+    if (!obj(d) || !obj(d.dex) || !obj(d.settings) || !Array.isArray(d.settings.routine)) return null;
+    for (const k of Object.keys(d.dex)){
+      const m = d.dex[k];
+      if (!/^\d+$/.test(k) || !obj(m) || !Array.isArray(m.types)) return null;
+      for (const u of [m.img, m.imgS]) if (u && !/^https:\/\/[^\s"'<>]+$/.test(u)) return null;
+    }
+    return d;
+  } catch(e){ return null; }
+}
+function importPack(txt){
+  const d = readPack(txt);
+  if (!d){ moveMsg('bad', '아침 루틴 기록이 아니에요. 파일이나 붙여넣은 글을 확인해 주세요.'); return; }
+  if (!confirm(`옮겨올 기록: ${dexTotal(d)}\n지금 이 태블릿: ${dexTotal(S)}\n\n이 태블릿 기록을 옮겨온 기록으로 바꿀까요?`)){ moveMsg('', '가져오기를 취소했어요.'); return; }
+  try {
+    const old = localStorage.getItem(KEY);
+    if (old) localStorage.setItem(KEY + '_before', old); // 만약을 위해 바꾸기 전 기록을 남겨 둔다
+    localStorage.setItem(KEY, JSON.stringify(d));
+  } catch(e){ moveMsg('bad', '저장 공간이 부족해서 못 옮겼어요. 지금 기록은 그대로예요.'); return; }
+  S = load(); save();
+  alert(`다 옮겼어요! ${dexTotal(S)}`);
+  location.reload();
+}
+$('expBtn').addEventListener('click', exportFile);
+$('expCopy').addEventListener('click', exportCopy);
+$('impBtn').addEventListener('click', () => { $('impBox').hidden = !$('impBox').hidden; });
+$('impPick').addEventListener('click', () => $('impFile').click());
+$('impFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try { importPack(await f.text()); } catch(err){ moveMsg('bad', '파일을 읽지 못했어요.'); }
+});
+$('impGo').addEventListener('click', () => importPack($('impText').value));
 
 /* ── 설정 ── */
 $('setBtn').addEventListener('click', () => {
